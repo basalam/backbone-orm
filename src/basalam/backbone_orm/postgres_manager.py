@@ -9,6 +9,7 @@ from asyncpg import Connection
 from asyncpg.pool import PoolAcquireContext
 from pydantic.main import BaseModel
 
+from ._asyncpg_compat import patch_asyncpg_pool_idle_trim_guard
 from .postgres_connection import PostgresConnection
 
 
@@ -81,13 +82,14 @@ class TestDriver(DriverAbstract):
 
 class PoolDriver(DriverAbstract):
 
-    def __init__(self, config: ConnectionConfig) -> None:
+    def __init__(self, config: ConnectionConfig, patch_asyncpg: bool = False) -> None:
         super().__init__(config)
         self.__config = config
         self.__is_creating_pool: bool = False
         self.__pool: Optional[asyncpg.Pool] = None
         self.__pool_lock = asyncio.Lock()
         self.__acquires: Dict[str, Tuple[PostgresConnection, PoolAcquireContext]] = {}
+        self.__patch_asyncpg = patch_asyncpg
 
     async def acquire(self, key: Any) -> PostgresConnection:
         if key not in self.__acquires:
@@ -108,6 +110,10 @@ class PoolDriver(DriverAbstract):
         if self.__pool is None:
             try:
                 self.__is_creating_pool = True
+
+                if self.__patch_asyncpg:
+                    patch_asyncpg_pool_idle_trim_guard()
+
                 self.__pool = await asyncpg.create_pool(
                     min_size=self.__config.pool_min_size,
                     max_size=self.__config.pool_max_size,
@@ -156,11 +162,15 @@ class SingleDriver(DriverAbstract):
 
 class PostgresManager:
 
-    def __init__(self, config: ConnectionConfig, default: Optional[DriverEnum] = SingleDriver) -> None:
+    def __init__(self,
+                 config: ConnectionConfig,
+                 default: Optional[DriverEnum] = SingleDriver,
+                 patch_asyncpg: Optional[bool] = False
+                 ) -> None:
         self.__config = config
         self.__default = default
         self.__drivers = {
-            DriverEnum.POOL  : PoolDriver(config),
+            DriverEnum.POOL  : PoolDriver(config, patch_asyncpg),
             DriverEnum.SINGLE: SingleDriver(config),
             DriverEnum.TEST  : TestDriver(config),
         }
