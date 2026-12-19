@@ -132,6 +132,10 @@ class PoolDriver(DriverAbstract):
                 raise e
         return self.__pool
 
+    @property
+    def current_pool(self) -> Optional[asyncpg.Pool]:
+        return self.__pool
+
 
 class SingleDriver(DriverAbstract):
 
